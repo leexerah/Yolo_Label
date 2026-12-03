@@ -5,6 +5,7 @@
 #include <QTextStream>
 #include <QPainter>
 #include "label_img.h"
+#include "classification_store.h"
 
 class TestLabelImg : public QObject
 {
@@ -1072,6 +1073,77 @@ private slots:
         QVERIFY(qAbs(widget.m_objBoundingBoxes[0].point.x() - 0.4) < 1e-9);
         QVERIFY(qAbs(widget.m_objBoundingBoxes[0].point.y() - 0.25) < 1e-9);
     }
+    // ── ClassificationStore ──────────────────────────────────────
+    void cls_parse_skipsHeaderBomBlankAndBadRows()
+    {
+        const QString text = QString(QChar(0xFEFF)) +
+            "filename,class_id,class_name\r\n"
+            "a.jpg,0,lumen\r\n"
+            "\r\n"
+            "b.jpg,x,bad\n"
+            "c.jpg,-1,neg\n"
+            "d.jpg,2,\n";
+        const QMap<QString, int> m = ClassificationStore::parse(text);
+        QCOMPARE(m.size(), 2);
+        QCOMPARE(m.value("a.jpg"), 0);
+        QCOMPARE(m.value("d.jpg"), 2);
+    }
+    void cls_format_followsOrderThenRest()
+    {
+        QMap<QString, int> m;
+        m.insert("c.jpg", 1);
+        m.insert("b.jpg", 0);
+        m.insert("z.jpg", 1);
+        const QString out = ClassificationStore::format(m, {"lumen", "no_lumen"}, {"z.jpg", "missing.jpg"});
+        QCOMPARE(out, QString("filename,class_id,class_name\n"
+                              "z.jpg,1,no_lumen\n"
+                              "b.jpg,0,lumen\n"
+                              "c.jpg,1,no_lumen\n"));
+    }
+    void cls_format_quotesAndUnknownName()
+    {
+        QMap<QString, int> m;
+        m.insert("a,b.jpg", 5);
+        const QString out = ClassificationStore::format(m, {"x"});
+        QCOMPARE(out, QString("filename,class_id,class_name\n\"a,b.jpg\",5,\n"));
+        QCOMPARE(ClassificationStore::parse(out).value("a,b.jpg"), 5);
+    }
+    void cls_saveLoad_roundTripAndEmptyRemoves()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = ClassificationStore::csvPathForDir(dir.path());
+        QVERIFY(path.endsWith("/_classification.csv"));
+
+        QMap<QString, int> m;
+        m.insert("a.jpg", 0);
+        m.insert("b.jpg", 1);
+        QVERIFY(ClassificationStore::save(path, m, {"루멘", "no_lumen"}));
+
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray raw = f.readAll();
+        f.close();
+        QVERIFY(raw.startsWith("\xEF\xBB\xBF"));
+        QVERIFY(QString::fromUtf8(raw).contains(QString::fromUtf8("a.jpg,0,\xEB\xA3\xA8\xEB\xA9\x98")));
+
+        QCOMPARE(ClassificationStore::load(path), m);
+
+        QVERIFY(ClassificationStore::save(path, {}, {}));
+        QVERIFY(!QFile::exists(path));
+        QVERIFY(ClassificationStore::load(path).isEmpty());
+    }
+    void cls_loadClassNames_trimsAndSkipsBlank()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("cls.txt");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("\xEF\xBB\xBFgood\r\n\r\n bad \r\n");
+        f.close();
+        QCOMPARE(ClassificationStore::loadClassNames(path), QStringList({"good", "bad"}));
+    }
+
 };
 
 QTEST_MAIN(TestLabelImg)

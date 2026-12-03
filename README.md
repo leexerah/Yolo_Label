@@ -167,6 +167,7 @@ Arguments are detected by file extension — `.onnx` files are loaded as YOLO mo
 | `Ctrl + Z` (Windows/Linux) / `Cmd + Z` (macOS) | Undo last action (add, remove, or clear all) |
 | `Ctrl + Y` (Windows) / `Ctrl + Shift + Z` (Linux) / `Cmd + Shift + Z` (macOS) | Redo last undone action |
 | `R` | Auto Label current image (requires loaded ONNX model) |
+| `F1`-`F9` | Classify the current image as class 0-8 (press the same key again to unclassify) |
 | `Ctrl + 0` (Windows/Linux) / `Cmd + 0` (macOS) | Reset zoom to 100% |
 
 | Mouse | Action |
@@ -239,6 +240,24 @@ make -j$(nproc)
 ```
 
 Without ONNX Runtime, the app builds and works normally — just without the auto-label feature.
+
+## Image Classification
+
+Every image can also get one image-level class, independent of its boxes.
+
+- Click **Cls List** in the status bar and open a class list file (`*.txt`, one name per line). It is separate from the box class list and is remembered between sessions.
+- Press `F1`-`F9` to classify the current image as class 0-8. Press the same key again to unclassify. The image does not change, so you can keep labeling boxes/points and move on with `D`/`Space`.
+- The status bar shows the current image's class and how many images are classified (`CLS: [F2] 1 no_lumen  120/500 done`). Hover it to see the key mapping.
+
+Results are saved immediately to `_classification.csv` in the image folder (UTF-8 with BOM, opens in Excel):
+
+```
+filename,class_id,class_name
+img_0001.jpg,0,lumen
+img_0002.jpg,1,no_lumen
+```
+
+Deleting an image (`Ctrl + D` / `Delete`) removes its row.
 
 ## Cloud Auto-Label (yololabel.com)
 

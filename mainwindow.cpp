@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
+#include "classification_store.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -75,6 +76,7 @@ MainWindow::MainWindow(QWidget *parent) :
     );
     ui->statusBar->addPermanentWidget(m_usageTimerLabel);
     ui->statusBar->addPermanentWidget(m_usageTimerResetButton);
+    init_classification_ui();
 
     QShortcut *undoShortcut = new QShortcut(QKeySequence::Undo, this);
     undoShortcut->setContext(Qt::ApplicationShortcut);
@@ -295,6 +297,8 @@ void MainWindow::init()
     }
 #endif
 
+    m_imgClassification = ClassificationStore::load(ClassificationStore::csvPathForDir(m_imgDir));
+
     set_label(0);
     goto_img(0);
     saveSession();
@@ -390,6 +394,7 @@ void MainWindow::goto_img(const int fileIndex)
 
     set_label_progress(m_imgIndex);
     set_focused_file(m_imgIndex);
+    update_classification_label();
 
     //it blocks crash with slider change
     ui->horizontalSlider_images->blockSignals(true);
@@ -488,8 +493,11 @@ void MainWindow::remove_img()
         QString qstrOutputLabelData = get_labeling_data(m_imgList.at(m_imgIndex));
         QFile::remove(qstrOutputLabelData);
         QFile::remove(get_pose_labeling_data(m_imgList.at(m_imgIndex)));
+        const bool hadClassification =
+            m_imgClassification.remove(QFileInfo(m_imgList.at(m_imgIndex)).fileName()) > 0;
 
         m_imgList.removeAt(m_imgIndex);
+        if (hadClassification) save_classifications();
 
         if(m_imgList.size() == 0)
         {
@@ -1374,3 +1382,124 @@ void MainWindow::cloudAutoLabelAll()
     m_cloudLabeler->labelImages(m_imgList);
 }
 
+
+// ── Image classification ─────────────────────────────────────────────
+
+void MainWindow::init_classification_ui()
+{
+    m_clsLabel = new QLabel(this);
+    m_clsLabel->setMinimumWidth(260);
+
+    m_clsListButton = new QPushButton(tr("Cls List"), this);
+    m_clsListButton->setToolTip(tr("Open the image classification class list (*.txt, one name per line)"));
+    m_clsListButton->setStyleSheet(
+        "QPushButton { background-color: rgb(0, 0, 17); color: rgb(255, 187, 0); border: 1px solid rgb(255, 187, 0); border-radius: 4px; padding: 3px 8px; font-weight: bold; }"
+        "QPushButton:hover { background-color: rgb(40, 30, 0); }"
+    );
+    connect(m_clsListButton, &QPushButton::clicked, this, &MainWindow::load_classification_list);
+
+    ui->statusBar->insertPermanentWidget(0, m_clsLabel);
+    ui->statusBar->insertPermanentWidget(1, m_clsListButton);
+
+    QSettings s("YoloLabel", "Classification");
+    const QString listFile = s.value("listFile").toString();
+    if (!listFile.isEmpty() && QFile::exists(listFile))
+        m_clsNames = ClassificationStore::loadClassNames(listFile);
+
+    for (int i = 0; i < 9; ++i) {
+        auto *sc = new QShortcut(QKeySequence(Qt::Key_F1 + i), this);
+        connect(sc, &QShortcut::activated, this, [this, i]() { classify_current_image(i); });
+    }
+
+    update_classification_label();
+}
+
+void MainWindow::classify_current_image(int classId)
+{
+    if (m_imgList.isEmpty() || m_imgIndex < 0 || m_imgIndex >= m_imgList.size()) return;
+
+    if (!m_clsNames.isEmpty() && classId >= m_clsNames.size()) {
+        statusBar()->showMessage(tr("F%1: no class %2 in the classification list").arg(classId + 1).arg(classId), 3000);
+        return;
+    }
+
+    const QString key = QFileInfo(m_imgList.at(m_imgIndex)).fileName();
+    if (m_imgClassification.value(key, -1) == classId)
+        m_imgClassification.remove(key);          // same key again: unclassify
+    else
+        m_imgClassification.insert(key, classId);
+
+    save_classifications();
+    update_classification_label();
+}
+
+void MainWindow::save_classifications()
+{
+    if (m_imgDir.isEmpty()) return;
+
+    QStringList order;
+    order.reserve(m_imgList.size());
+    for (const QString &path : m_imgList)
+        order << QFileInfo(path).fileName();
+
+    const QString csvPath = ClassificationStore::csvPathForDir(m_imgDir);
+    if (!ClassificationStore::save(csvPath, m_imgClassification, m_clsNames, order))
+        pjreddie_style_msgBox(QMessageBox::Critical, "Error", "Failed to save " + csvPath);
+}
+
+void MainWindow::load_classification_list()
+{
+    QString startDir = m_imgDir.isEmpty() ? QCoreApplication::applicationDirPath() : m_imgDir;
+    const QString file = QFileDialog::getOpenFileName(
+                this, tr("Open classification class list"), startDir,
+                tr("Class List Files (*.txt *.names)"));
+    if (file.isEmpty()) return;
+
+    const QStringList names = ClassificationStore::loadClassNames(file);
+    if (names.isEmpty()) {
+        pjreddie_style_msgBox(QMessageBox::Critical, "Error", "The class list file is empty");
+        return;
+    }
+    if (names.size() > 9)
+        statusBar()->showMessage(tr("Only the first 9 classes have F-key shortcuts (F1-F9)"), 4000);
+
+    m_clsNames = names;
+    QSettings s("YoloLabel", "Classification");
+    s.setValue("listFile", file);
+
+    if (!m_imgClassification.isEmpty()) save_classifications();   // refresh class_name column
+    update_classification_label();
+}
+
+void MainWindow::update_classification_label()
+{
+    if (!m_clsLabel) return;
+
+    QString mapping;
+    const int n = m_clsNames.isEmpty() ? 9 : qMin(9, int(m_clsNames.size()));
+    for (int i = 0; i < n; ++i) {
+        mapping += QString("F%1 = %2").arg(i + 1).arg(i);
+        if (i < m_clsNames.size()) mapping += " " + m_clsNames.at(i);
+        mapping += "\n";
+    }
+    mapping += tr("Press the same key again to unclassify.\nSaved to %1 in the image folder.")
+                   .arg(QString::fromLatin1(ClassificationStore::kFileName));
+    m_clsLabel->setToolTip(mapping);
+
+    const QString base = "font-weight: bold; font-size: 15px; padding: 2px 8px; ";
+    int id = -1;
+    if (!m_imgList.isEmpty() && m_imgIndex >= 0 && m_imgIndex < m_imgList.size())
+        id = m_imgClassification.value(QFileInfo(m_imgList.at(m_imgIndex)).fileName(), -1);
+
+    if (id < 0) {
+        m_clsLabel->setStyleSheet(base + "color: rgb(150, 150, 150);");
+        m_clsLabel->setText(tr("CLS: - (F1-F9)  %1/%2 done")
+                                .arg(m_imgClassification.size()).arg(m_imgList.size()));
+    } else {
+        QString name = (id < m_clsNames.size()) ? m_clsNames.at(id) : QString();
+        m_clsLabel->setStyleSheet(base + "color: rgb(255, 187, 0);");
+        m_clsLabel->setText(tr("CLS: [F%1] %2 %3  %4/%5 done")
+                                .arg(id + 1).arg(id).arg(name)
+                                .arg(m_imgClassification.size()).arg(m_imgList.size()));
+    }
+}

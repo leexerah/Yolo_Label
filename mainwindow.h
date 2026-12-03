@@ -14,6 +14,7 @@
 
 #include "label_img.h"
 #include "cloud_labeler.h"
+#include <QMap>
 #ifdef ONNXRUNTIME_AVAILABLE
 #include "yolo_detector.h"
 #endif
@@ -97,6 +98,18 @@ private:
     void            open_img_dir(bool&);
     void            open_obj_file(bool&);
     bool            get_files(QString imgDir);
+
+    // ── Image classification (F1-F9 -> class 0-8, _classification.csv) ──
+    void            init_classification_ui();
+    void            classify_current_image(int classId);
+    void            load_classification_list();
+    void            update_classification_label();
+    void            save_classifications();
+
+    QMap<QString, int> m_imgClassification;   // image file name -> class id
+    QStringList     m_clsNames;
+    QLabel         *m_clsLabel = nullptr;
+    QPushButton    *m_clsListButton = nullptr;
 
     // ── Cloud auto-label ───────────────────────────────────────────────
     void initSideTabWidget();
