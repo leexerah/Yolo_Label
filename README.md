@@ -167,6 +167,7 @@ Arguments are detected by file extension — `.onnx` files are loaded as YOLO mo
 | `Ctrl + Z` (Windows/Linux) / `Cmd + Z` (macOS) | Undo last action (add, remove, or clear all) |
 | `Ctrl + Y` (Windows) / `Ctrl + Shift + Z` (Linux) / `Cmd + Shift + Z` (macOS) | Redo last undone action |
 | `R` | Auto Label current image (requires loaded ONNX model) |
+| `F1`-`F9` | Classify the current image as class 0-8 (press the same key again to unclassify) |
 | `Ctrl + 0` (Windows/Linux) / `Cmd + 0` (macOS) | Reset zoom to 100% |
 
 | Mouse | Action |
@@ -179,6 +180,24 @@ Arguments are detected by file extension — `.onnx` files are loaded as YOLO mo
 | `Ctrl + Left Drag` (Windows/Linux) / `Cmd + Left Drag` (macOS) or `Middle Mouse Drag` | Pan while zoomed in |
 | `Wheel Down` (when cursor is over image) | Save and Next Image  |
 | `Wheel Up` (when cursor is over image) | Save and Prev Image |
+| `Shift + Left Click` | Set the pose keypoint of the box under the cursor (outside every box: set a direction point on a full-frame box of the selected class) |
+| `Shift + Right Click` | Remove the pose keypoint of the box under the cursor (outside every box: remove the full-frame direction point) |
+
+## Pose Keypoint (one point per box)
+
+Each box can carry one keypoint, e.g. a lumen center or a direction point.
+
+- `Shift + Left Click` inside a box sets (or moves) that box's point. Moving a box moves its point with it.
+- `Shift + Left Click` outside every box creates a full-frame box (`0.5 0.5 1 1`) of the selected class that only carries the point. It is drawn as a point only and is ignored when drawing, dragging or deleting regular boxes.
+- `Shift + Right Click` removes a point. Undo/redo (`Ctrl + Z` / `Ctrl + Y`) covers point edits.
+
+Points are saved to a separate `<image>_pose.txt` next to the image in YOLO-pose format, so the regular `<image>.txt` label is never changed by this feature:
+
+```
+cls cx cy w h px py v      # v = 2 (visible) or 0 (box without a point)
+```
+
+The file is written only when at least one box has a point. Full-frame point-only boxes are written to `_pose.txt` only, not to `<image>.txt`.
 
 ## Auto-Label (Pseudo Labeling)
 
@@ -221,6 +240,24 @@ make -j$(nproc)
 ```
 
 Without ONNX Runtime, the app builds and works normally — just without the auto-label feature.
+
+## Image Classification
+
+Every image can also get one image-level class, independent of its boxes.
+
+- Click **Cls List** in the status bar and open a class list file (`*.txt`, one name per line). It is separate from the box class list and is remembered between sessions.
+- Press `F1`-`F9` to classify the current image as class 0-8. Press the same key again to unclassify. The image does not change, so you can keep labeling boxes/points and move on with `D`/`Space`.
+- The status bar shows the current image's class and how many images are classified (`CLS: [F2] 1 no_lumen  120/500 done`). Hover it to see the key mapping.
+
+Results are saved immediately to `_classification.csv` in the image folder (UTF-8 with BOM, opens in Excel):
+
+```
+filename,class_id,class_name
+img_0001.jpg,0,lumen
+img_0002.jpg,1,no_lumen
+```
+
+Deleting an image (`Ctrl + D` / `Delete`) removes its row.
 
 ## Cloud Auto-Label (yololabel.com)
 

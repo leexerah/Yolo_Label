@@ -87,22 +87,38 @@ jobs:
             libxcb-shape0
 
       # ── Download ONNX Runtime ─────────────────────────────────
+      # The GitHub release assets of microsoft/onnxruntime are no longer reachable,
+      # so the same version is taken from the official NuGet package and laid out
+      # like the release archive (onnxruntime/include, onnxruntime/lib).
       - name: Download ONNX Runtime (Unix)
         if: runner.os != 'Windows'
         run: |
-          curl -L -o ort.${{ matrix.ort_ext }} \
-            "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ORT_VERSION }}/${{ matrix.ort_package }}-${{ env.ORT_VERSION }}.${{ matrix.ort_ext }}"
-          tar xzf ort.${{ matrix.ort_ext }}
-          mv ${{ matrix.ort_package }}-${{ env.ORT_VERSION }} onnxruntime
+          RID="${{ matrix.ort_package }}"; RID="${RID#onnxruntime-}"
+          curl -fL -o ort.nupkg \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${{ env.ORT_VERSION }}/microsoft.ml.onnxruntime.${{ env.ORT_VERSION }}.nupkg"
+          mkdir ort_pkg && unzip -q ort.nupkg -d ort_pkg
+          mkdir -p onnxruntime/include onnxruntime/lib
+          cp ort_pkg/build/native/include/*.h onnxruntime/include/
+          cp ort_pkg/runtimes/$RID/native/* onnxruntime/lib/
+          # Provide the names the binaries are linked against (SONAME / install name)
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            ln -s libonnxruntime.so onnxruntime/lib/libonnxruntime.so.1
+          else
+            ln -s libonnxruntime.dylib onnxruntime/lib/libonnxruntime.${{ env.ORT_VERSION }}.dylib
+          fi
+          ls -l onnxruntime/lib
 
       - name: Download ONNX Runtime (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $pkg = "${{ matrix.ort_package }}-${{ env.ORT_VERSION }}"
-          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ORT_VERSION }}/${pkg}.zip" -OutFile ort.zip
-          Expand-Archive -Path ort.zip -DestinationPath .
-          Rename-Item -Path $pkg -NewName onnxruntime
+          $rid = "${{ matrix.ort_package }}".Replace("onnxruntime-", "")
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${{ env.ORT_VERSION }}/microsoft.ml.onnxruntime.${{ env.ORT_VERSION }}.nupkg" -OutFile ort.zip
+          Expand-Archive -Path ort.zip -DestinationPath ort_pkg
+          New-Item -ItemType Directory -Force -Path onnxruntime\include, onnxruntime\lib | Out-Null
+          Copy-Item ort_pkg\build\native\include\*.h onnxruntime\include\
+          Copy-Item "ort_pkg\runtimes\$rid\native\*" onnxruntime\lib\
+          Get-ChildItem onnxruntime\lib
 
       # ── Build ─────────────────────────────────────────────────
       - name: Build (Unix)

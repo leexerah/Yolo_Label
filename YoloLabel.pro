@@ -17,12 +17,14 @@ SOURCES += \
         main.cpp \
         mainwindow.cpp \
     label_img.cpp \
-    cloud_labeler.cpp
+    cloud_labeler.cpp \
+    classification_store.cpp
 
 HEADERS += \
         mainwindow.h \
     label_img.h \
-    cloud_labeler.h
+    cloud_labeler.h \
+    classification_store.h
 
 FORMS += \
         mainwindow.ui

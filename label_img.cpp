@@ -1,6 +1,8 @@
 #include "label_img.h"
 #include <QPainter>
 #include <QImageReader>
+#include <QFile>
+#include <QTextStream>
 #include <math.h>       /* fabs */
 #include <algorithm>
 
@@ -55,15 +57,9 @@ void label_img::mouseMoveEvent(QMouseEvent *ev)
     // Move box while dragging
     if(m_bDragging && m_dragBoxIdx >= 0 && m_dragBoxIdx < m_objBoundingBoxes.size())
     {
-        QRectF &box = m_objBoundingBoxes[m_dragBoxIdx].box;
         double newX = m_relative_mouse_pos_in_ui.x() - m_dragOffset.x();
         double newY = m_relative_mouse_pos_in_ui.y() - m_dragOffset.y();
-
-        newX = std::max(0.0, std::min(newX, 1.0 - box.width()));
-        newY = std::max(0.0, std::min(newY, 1.0 - box.height()));
-
-        box.moveLeft(newX);
-        box.moveTop(newY);
+        translateBox(m_dragBoxIdx, newX, newY);
     }
 
     // Update cursor based on hover state
@@ -90,6 +86,19 @@ void label_img::mousePressEvent(QMouseEvent *ev)
     if(ev->button() == Qt::LeftButton && (ev->modifiers() & Qt::AltModifier) && !m_bLabelingStarted)
     {
         setFocusedObjectBoxLabel(m_relative_mouse_pos_in_ui, m_focusedObjectLabel);
+        showImage();
+        emit Mouse_Pressed();
+        return;
+    }
+
+    // Shift+Left: set pose keypoint, Shift+Right: remove pose keypoint
+    if((ev->modifiers() & Qt::ShiftModifier) && !m_bLabelingStarted &&
+       (ev->button() == Qt::LeftButton || ev->button() == Qt::RightButton))
+    {
+        if(ev->button() == Qt::LeftButton)
+            setPointAt(m_relative_mouse_pos_in_ui);
+        else
+            removePointAt(m_relative_mouse_pos_in_ui);
         showImage();
         emit Mouse_Pressed();
         return;
@@ -319,6 +328,7 @@ void label_img::showImage()
     drawCrossLine(painter, crossLineColor, penThick);
     drawFocusedObjectBox(painter, Qt::magenta, penThick);
     drawObjectBoxes(painter, penThick);
+    drawPosePoints(painter, penThick);
     if(m_bVisualizeClassName)
         drawObjectLabels(painter, penThick, fontSize, xMargin, yMargin);
 
@@ -425,6 +435,8 @@ void label_img::drawObjectBoxes(QPainter& painter, int thickWidth)
 
     for(ObjectLabelingBox boundingbox: m_objBoundingBoxes)
     {
+        if(boundingbox.poseOnly) continue;   // full-frame carrier box, drawn as an arrow instead
+
         pen.setColor(m_drawObjectBoxColor.at(boundingbox.label));
         painter.setPen(pen);
 
@@ -488,6 +500,7 @@ bool label_img::removeFocusedObjectBox(QPointF point)
 
     for(int i = 0; i < m_objBoundingBoxes.size(); i++)
     {
+        if(m_objBoundingBoxes.at(i).poseOnly) continue;
         QRectF objBox = m_objBoundingBoxes.at(i).box;
 
         if(objBox.contains(point))
@@ -555,6 +568,7 @@ int label_img::findBoxUnderCursor(QPointF point) const
 
     for(int i = 0; i < m_objBoundingBoxes.size(); i++)
     {
+        if(m_objBoundingBoxes.at(i).poseOnly) continue;
         QRectF objBox = m_objBoundingBoxes.at(i).box;
         if(objBox.contains(point))
         {
@@ -574,16 +588,26 @@ void label_img::moveBox(int boxIdx, double dx, double dy)
     if(boxIdx < 0 || boxIdx >= m_objBoundingBoxes.size())
         return;
 
-    QRectF &box = m_objBoundingBoxes[boxIdx].box;
-    double newX = box.x() + dx;
-    double newY = box.y() + dy;
-
-    newX = std::max(0.0, std::min(newX, 1.0 - box.width()));
-    newY = std::max(0.0, std::min(newY, 1.0 - box.height()));
-
-    box.moveLeft(newX);
-    box.moveTop(newY);
+    const QRectF &box = m_objBoundingBoxes[boxIdx].box;
+    translateBox(boxIdx, box.x() + dx, box.y() + dy);
     showImage();
+}
+
+void label_img::translateBox(int boxIdx, double newX, double newY)
+{
+    if(boxIdx < 0 || boxIdx >= m_objBoundingBoxes.size())
+        return;
+
+    ObjectLabelingBox &obj = m_objBoundingBoxes[boxIdx];
+    newX = std::max(0.0, std::min(newX, 1.0 - obj.box.width()));
+    newY = std::max(0.0, std::min(newY, 1.0 - obj.box.height()));
+
+    // Keep the keypoint at the same position relative to its box
+    if(obj.hasPoint)
+        obj.point += QPointF(newX - obj.box.x(), newY - obj.box.y());
+
+    obj.box.moveLeft(newX);
+    obj.box.moveTop(newY);
 }
 
 void label_img::resizeBox(int boxIdx, double dw, double dh)
@@ -735,4 +759,192 @@ void label_img::clampPanOffset()
     double maxPanY = std::max(0.0, 1.0 - 1.0 / m_zoomFactor);
     m_panOffset.setX(std::max(0.0, std::min(m_panOffset.x(), maxPanX)));
     m_panOffset.setY(std::max(0.0, std::min(m_panOffset.y(), maxPanY)));
+}
+
+// ── Pose keypoint ───────────────────────────────────────────────────────────
+
+int label_img::findPoseOnlyBox() const
+{
+    for(int i = 0; i < m_objBoundingBoxes.size(); i++)
+        if(m_objBoundingBoxes.at(i).poseOnly)
+            return i;
+    return -1;
+}
+
+void label_img::setPointAt(QPointF point)
+{
+    point.setX(std::clamp(point.x(), 0.0, 1.0));
+    point.setY(std::clamp(point.y(), 0.0, 1.0));
+
+    int idx = findBoxUnderCursor(point);
+    if(idx == -1)
+        idx = findPoseOnlyBox();
+
+    if(idx == -1)
+    {
+        // No box here: create a full-frame pose-only box with the focused class
+        if(m_focusedObjectLabel < 0 || m_focusedObjectLabel >= m_objList.size())
+            return;
+        saveState();
+        ObjectLabelingBox obj;
+        obj.label    = m_focusedObjectLabel;
+        obj.box      = QRectF(0.0, 0.0, 1.0, 1.0);
+        obj.poseOnly = true;
+        obj.hasPoint = true;
+        obj.point    = point;
+        m_objBoundingBoxes.push_back(obj);
+        return;
+    }
+
+    saveState();
+    m_objBoundingBoxes[idx].hasPoint = true;
+    m_objBoundingBoxes[idx].point    = point;
+}
+
+bool label_img::removePointAt(QPointF point)
+{
+    int idx = findBoxUnderCursor(point);
+    if(idx != -1 && m_objBoundingBoxes.at(idx).hasPoint)
+    {
+        saveState();
+        m_objBoundingBoxes[idx].hasPoint = false;
+        return true;
+    }
+
+    int poseIdx = findPoseOnlyBox();
+    if(poseIdx != -1)
+    {
+        saveState();
+        m_objBoundingBoxes.removeAt(poseIdx);
+        return true;
+    }
+    return false;
+}
+
+QString label_img::formatPoseLabels(const QVector<ObjectLabelingBox> &boxes)
+{
+    bool anyPoint = std::any_of(boxes.begin(), boxes.end(),
+                                [](const ObjectLabelingBox &b) { return b.hasPoint; });
+    if(!anyPoint)
+        return QString();
+
+    QString out;
+    for(const ObjectLabelingBox &b : boxes)
+    {
+        double px = b.hasPoint ? b.point.x() : 0.0;
+        double py = b.hasPoint ? b.point.y() : 0.0;
+        out += QString("%1 %2 %3 %4 %5 %6 %7 %8\n")
+                   .arg(b.label)
+                   .arg(b.box.x() + b.box.width() / 2., 0, 'f', 6)
+                   .arg(b.box.y() + b.box.height() / 2., 0, 'f', 6)
+                   .arg(b.box.width(), 0, 'f', 6)
+                   .arg(b.box.height(), 0, 'f', 6)
+                   .arg(px, 0, 'f', 6)
+                   .arg(py, 0, 'f', 6)
+                   .arg(b.hasPoint ? 2 : 0);
+    }
+    return out;
+}
+
+QVector<ObjectLabelingBox> label_img::parsePoseLabels(const QString &text)
+{
+    QVector<ObjectLabelingBox> boxes;
+    const QStringList lines = text.split('\n');
+    for(const QString &line : lines)
+    {
+        const QStringList v = line.simplified().split(' ', Qt::SkipEmptyParts);
+        if(v.size() < 8) continue;
+
+        bool ok = true;
+        double vals[8];
+        for(int i = 0; i < 8 && ok; i++)
+            vals[i] = v.at(i).toDouble(&ok);
+        if(!ok) continue;
+
+        ObjectLabelingBox b;
+        b.label = static_cast<int>(vals[0]);
+        b.box   = QRectF(vals[1] - vals[3] / 2., vals[2] - vals[4] / 2., vals[3], vals[4]);
+        b.hasPoint = vals[7] > 0;
+        b.point    = QPointF(vals[5], vals[6]);
+        boxes.push_back(b);
+    }
+    return boxes;
+}
+
+bool label_img::loadPoseData(const QString &poseFilePath)
+{
+    QFile file(poseFilePath);
+    if(!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+
+    const QVector<ObjectLabelingBox> entries = parsePoseLabels(QTextStream(&file).readAll());
+    constexpr double TOL = 1e-4;   // labels are written with 6 decimals
+    auto sameBox = [TOL](const QRectF &a, const QRectF &b) {
+        return std::fabs(a.x() - b.x()) < TOL && std::fabs(a.y() - b.y()) < TOL &&
+               std::fabs(a.width() - b.width()) < TOL && std::fabs(a.height() - b.height()) < TOL;
+    };
+
+    bool anyPoint = false;
+    QVector<bool> matched(m_objBoundingBoxes.size(), false);
+
+    for(const ObjectLabelingBox &e : entries)
+    {
+        if(!e.hasPoint) continue;
+        if(e.label < 0 || e.label >= m_objList.size()) continue;
+
+        int found = -1;
+        for(int i = 0; i < matched.size(); i++)
+        {
+            const ObjectLabelingBox &b = m_objBoundingBoxes.at(i);
+            if(!matched[i] && !b.poseOnly && b.label == e.label && sameBox(b.box, e.box))
+            {
+                found = i;
+                break;
+            }
+        }
+
+        if(found != -1)
+        {
+            matched[found] = true;
+            m_objBoundingBoxes[found].hasPoint = true;
+            m_objBoundingBoxes[found].point    = e.point;
+        }
+        else if(findPoseOnlyBox() == -1)
+        {
+            // Keypoint without a matching regular box (e.g. full-frame direction point)
+            ObjectLabelingBox obj = e;
+            obj.poseOnly = true;
+            m_objBoundingBoxes.push_back(obj);
+        }
+        else
+        {
+            continue;
+        }
+        anyPoint = true;
+    }
+    return anyPoint;
+}
+
+void label_img::drawPosePoints(QPainter &painter, int thickWidth)
+{
+    Q_UNUSED(thickWidth);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const int radius = 6;
+    for(const ObjectLabelingBox &b : m_objBoundingBoxes)
+    {
+        if(!b.hasPoint) continue;
+
+        QColor color = m_drawObjectBoxColor.value(b.label, Qt::red);
+        QPoint p = cvtRelativeToAbsolutePoint(b.point);
+
+        painter.setPen(QPen(Qt::black, 2));
+        painter.setBrush(color);
+        painter.drawEllipse(p, radius, radius);
+        painter.setPen(QPen(Qt::white, 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(p, radius + 2, radius + 2);
+    }
+    painter.restore();
 }

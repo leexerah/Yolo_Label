@@ -14,6 +14,7 @@
 
 #include "label_img.h"
 #include "cloud_labeler.h"
+#include <QMap>
 #ifdef ONNXRUNTIME_AVAILABLE
 #include "yolo_detector.h"
 #endif
@@ -83,6 +84,8 @@ private:
 
     void            load_label_list_data(QString);
     QString         get_labeling_data(QString)const;
+    QString         get_pose_labeling_data(QString)const;
+    void            save_pose_label_data();
 
     void            set_label(const int);
     void            set_label_color(const int , const QColor);
@@ -95,6 +98,18 @@ private:
     void            open_img_dir(bool&);
     void            open_obj_file(bool&);
     bool            get_files(QString imgDir);
+
+    // ── Image classification (F1-F9 -> class 0-8, _classification.csv) ──
+    void            init_classification_ui();
+    void            classify_current_image(int classId);
+    void            load_classification_list();
+    void            update_classification_label();
+    void            save_classifications();
+
+    QMap<QString, int> m_imgClassification;   // image file name -> class id
+    QStringList     m_clsNames;
+    QLabel         *m_clsLabel = nullptr;
+    QPushButton    *m_clsListButton = nullptr;
 
     // ── Cloud auto-label ───────────────────────────────────────────────
     void initSideTabWidget();
@@ -129,6 +144,7 @@ private:
     QStringList     m_objList;
     int             m_objIndex;
     int             m_lastLabeledImgIndex;
+    bool            m_poseFileHadPoints = false;  // current image's _pose.txt had keypoints when loaded
 
     QVector<ObjectLabelingBox> m_copiedAnnotations;
 
