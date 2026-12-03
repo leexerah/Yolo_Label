@@ -187,7 +187,7 @@ Arguments are detected by file extension — `.onnx` files are loaded as YOLO mo
 Each box can carry one keypoint, e.g. a lumen center or a direction point.
 
 - `Shift + Left Click` inside a box sets (or moves) that box's point. Moving a box moves its point with it.
-- `Shift + Left Click` outside every box creates a full-frame box (`0.5 0.5 1 1`) of the selected class that only carries the point. It is drawn as an arrow from the image center and is ignored when drawing, dragging or deleting regular boxes.
+- `Shift + Left Click` outside every box creates a full-frame box (`0.5 0.5 1 1`) of the selected class that only carries the point. It is drawn as a point only and is ignored when drawing, dragging or deleting regular boxes.
 - `Shift + Right Click` removes a point. Undo/redo (`Ctrl + Z` / `Ctrl + Y`) covers point edits.
 
 Points are saved to a separate `<image>_pose.txt` next to the image in YOLO-pose format, so the regular `<image>.txt` label is never changed by this feature:

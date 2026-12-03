@@ -927,6 +927,7 @@ bool label_img::loadPoseData(const QString &poseFilePath)
 
 void label_img::drawPosePoints(QPainter &painter, int thickWidth)
 {
+    Q_UNUSED(thickWidth);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
 
@@ -937,15 +938,6 @@ void label_img::drawPosePoints(QPainter &painter, int thickWidth)
 
         QColor color = m_drawObjectBoxColor.value(b.label, Qt::red);
         QPoint p = cvtRelativeToAbsolutePoint(b.point);
-
-        if(b.poseOnly)
-        {
-            // Direction arrow from the image center to the point
-            QPen arrowPen(color, thickWidth);
-            painter.setPen(arrowPen);
-            QPoint c = cvtRelativeToAbsolutePoint(QPointF(0.5, 0.5));
-            painter.drawLine(c, p);
-        }
 
         painter.setPen(QPen(Qt::black, 2));
         painter.setBrush(color);
