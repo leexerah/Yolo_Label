@@ -179,6 +179,24 @@ Arguments are detected by file extension — `.onnx` files are loaded as YOLO mo
 | `Ctrl + Left Drag` (Windows/Linux) / `Cmd + Left Drag` (macOS) or `Middle Mouse Drag` | Pan while zoomed in |
 | `Wheel Down` (when cursor is over image) | Save and Next Image  |
 | `Wheel Up` (when cursor is over image) | Save and Prev Image |
+| `Shift + Left Click` | Set the pose keypoint of the box under the cursor (outside every box: set a direction point on a full-frame box of the selected class) |
+| `Shift + Right Click` | Remove the pose keypoint of the box under the cursor (outside every box: remove the full-frame direction point) |
+
+## Pose Keypoint (one point per box)
+
+Each box can carry one keypoint, e.g. a lumen center or a direction point.
+
+- `Shift + Left Click` inside a box sets (or moves) that box's point. Moving a box moves its point with it.
+- `Shift + Left Click` outside every box creates a full-frame box (`0.5 0.5 1 1`) of the selected class that only carries the point. It is drawn as an arrow from the image center and is ignored when drawing, dragging or deleting regular boxes.
+- `Shift + Right Click` removes a point. Undo/redo (`Ctrl + Z` / `Ctrl + Y`) covers point edits.
+
+Points are saved to a separate `<image>_pose.txt` next to the image in YOLO-pose format, so the regular `<image>.txt` label is never changed by this feature:
+
+```
+cls cx cy w h px py v      # v = 2 (visible) or 0 (box without a point)
+```
+
+The file is written only when at least one box has a point. Full-frame point-only boxes are written to `_pose.txt` only, not to `<image>.txt`.
 
 ## Auto-Label (Pseudo Labeling)
 

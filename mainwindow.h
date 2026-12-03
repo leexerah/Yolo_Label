@@ -83,6 +83,8 @@ private:
 
     void            load_label_list_data(QString);
     QString         get_labeling_data(QString)const;
+    QString         get_pose_labeling_data(QString)const;
+    void            save_pose_label_data();
 
     void            set_label(const int);
     void            set_label_color(const int , const QColor);
@@ -129,6 +131,7 @@ private:
     QStringList     m_objList;
     int             m_objIndex;
     int             m_lastLabeledImgIndex;
+    bool            m_poseFileHadPoints = false;  // current image's _pose.txt had keypoints when loaded
 
     QVector<ObjectLabelingBox> m_copiedAnnotations;
 

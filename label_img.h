@@ -12,6 +12,15 @@ struct ObjectLabelingBox
 {
     int     label;
     QRectF  box;
+
+    // Optional pose keypoint (normalized image coordinates), saved to <image>_pose.txt
+    bool    hasPoint = false;
+    QPointF point;
+
+    // Full-frame box that only carries a keypoint (e.g. a direction point on an image
+    // without a regular box). It is not written to the regular YOLO .txt label and is
+    // ignored by box hit-testing, so it never blocks drawing or dragging other boxes.
+    bool    poseOnly = false;
 };
 
 class label_img : public QLabel
@@ -47,6 +56,16 @@ public:
     void showImage();
 
     void loadLabelData(const QString & );
+    bool loadPoseData(const QString & );
+
+    // Pose keypoint editing (Shift+Left click / Shift+Right click)
+    void setPointAt(QPointF point);
+    bool removePointAt(QPointF point);
+
+    // YOLO-pose text format: "cls cx cy w h px py v" (one keypoint per box).
+    // formatPoseLabels returns an empty string when no box has a keypoint.
+    static QString formatPoseLabels(const QVector<ObjectLabelingBox> &boxes);
+    static QVector<ObjectLabelingBox> parsePoseLabels(const QString &text);
 
     void setFocusObjectLabel(int);
     void setContrastGamma(float);
@@ -118,6 +137,9 @@ private:
     void drawFocusedObjectBox(QPainter& , Qt::GlobalColor , int thickWidth = 3);
     void drawObjectBoxes(QPainter& , int thickWidth = 3);
     void drawObjectLabels(QPainter& , int thickWidth = 3, int fontPixelSize = 14, int xMargin = 5, int yMargin = 2);
+    void drawPosePoints(QPainter& , int thickWidth = 3);
+    int  findPoseOnlyBox() const;
+    void translateBox(int boxIdx, double newX, double newY);
     void gammaTransform(QImage& image);
     bool removeFocusedObjectBox(QPointF);
 

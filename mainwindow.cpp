@@ -385,6 +385,7 @@ void MainWindow::goto_img(const int fileIndex)
 
     ui->label_image->clearUndoHistory();
     ui->label_image->loadLabelData(get_labeling_data(m_imgList.at(m_imgIndex)));
+    m_poseFileHadPoints = ui->label_image->loadPoseData(get_pose_labeling_data(m_imgList.at(m_imgIndex)));
     ui->label_image->showImage();
 
     set_label_progress(m_imgIndex);
@@ -422,6 +423,7 @@ void MainWindow::save_label_data()
         for(int i = 0; i < ui->label_image->m_objBoundingBoxes.size(); i++)
         {
             ObjectLabelingBox objBox = ui->label_image->m_objBoundingBoxes[i];
+            if(objBox.poseOnly) continue;   // keypoint-only boxes live in _pose.txt only
 
             double midX     = objBox.box.x() + objBox.box.width() / 2.;
             double midY     = objBox.box.y() + objBox.box.height() / 2.;
@@ -441,6 +443,33 @@ void MainWindow::save_label_data()
         m_lastLabeledImgIndex = m_imgIndex;
         fileOutputLabelData.close();
     }
+
+    save_pose_label_data();
+}
+
+void MainWindow::save_pose_label_data()
+{
+    // Pose keypoints go to a separate <image>_pose.txt so the regular YOLO label stays untouched
+    QString posePath = get_pose_labeling_data(m_imgList.at(m_imgIndex));
+    QString content  = label_img::formatPoseLabels(ui->label_image->m_objBoundingBoxes);
+
+    if(content.isEmpty())
+    {
+        // Only delete a pose file whose keypoints the user removed in this session;
+        // never touch pose files this tool did not load points from.
+        if(m_poseFileHadPoints)
+            QFile::remove(posePath);
+        m_poseFileHadPoints = false;
+        return;
+    }
+
+    QFile file(posePath);
+    if(file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+    {
+        file.write(content.toUtf8());
+        file.close();
+        m_poseFileHadPoints = true;
+    }
 }
 
 void MainWindow::clear_label_data()
@@ -458,6 +487,7 @@ void MainWindow::remove_img()
         //remove a txt file
         QString qstrOutputLabelData = get_labeling_data(m_imgList.at(m_imgIndex));
         QFile::remove(qstrOutputLabelData);
+        QFile::remove(get_pose_labeling_data(m_imgList.at(m_imgIndex)));
 
         m_imgList.removeAt(m_imgIndex);
 
@@ -531,6 +561,12 @@ QString MainWindow::get_labeling_data(QString qstrImgFile)const
     string strLabelData = strImgFile.substr(0, strImgFile.find_last_of('.')) + ".txt";
 
     return QString().fromStdString(strLabelData);
+}
+
+QString MainWindow::get_pose_labeling_data(QString qstrImgFile)const
+{
+    QString label = get_labeling_data(qstrImgFile);
+    return label.left(label.size() - 4) + "_pose.txt";
 }
 
 void MainWindow::set_label(const int labelIndex)

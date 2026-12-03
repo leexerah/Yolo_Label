@@ -835,6 +835,243 @@ private slots:
         // QRectF::contains includes left/top edges
         QVERIFY(widget.findBoxUnderCursor(QPointF(0.2, 0.2)) != -1);
     }
+
+    // ── pose keypoint: formatPoseLabels ─────────────────────────
+    void formatPose_noPointsReturnsEmpty()
+    {
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.1, 0.2, 0.4, 0.2);
+        QCOMPARE(label_img::formatPoseLabels({box}), QString());
+        QCOMPARE(label_img::formatPoseLabels({}), QString());
+    }
+    void formatPose_boxWithPoint()
+    {
+        ObjectLabelingBox box;
+        box.label = 1;
+        box.box = QRectF(0.1, 0.2, 0.4, 0.2);
+        box.hasPoint = true;
+        box.point = QPointF(0.25, 0.3);
+        QCOMPARE(label_img::formatPoseLabels({box}),
+                 QString("1 0.300000 0.300000 0.400000 0.200000 0.250000 0.300000 2\n"));
+    }
+    void formatPose_boxWithoutPointGetsInvisibleKeypoint()
+    {
+        ObjectLabelingBox withPt;
+        withPt.label = 0;
+        withPt.box = QRectF(0.1, 0.1, 0.2, 0.2);
+        withPt.hasPoint = true;
+        withPt.point = QPointF(0.2, 0.2);
+        ObjectLabelingBox noPt;
+        noPt.label = 0;
+        noPt.box = QRectF(0.5, 0.5, 0.2, 0.2);
+        QCOMPARE(label_img::formatPoseLabels({withPt, noPt}),
+                 QString("0 0.200000 0.200000 0.200000 0.200000 0.200000 0.200000 2\n"
+                         "0 0.600000 0.600000 0.200000 0.200000 0.000000 0.000000 0\n"));
+    }
+
+    // ── pose keypoint: parsePoseLabels ──────────────────────────
+    void parsePose_visibleAndInvisible()
+    {
+        auto boxes = label_img::parsePoseLabels(
+            "0 0.5 0.5 0.2 0.4 0.55 0.45 2\n"
+            "1 0.3 0.3 0.2 0.2 0 0 0\n");
+        QCOMPARE(boxes.size(), 2);
+        QCOMPARE(boxes[0].label, 0);
+        QVERIFY(qAbs(boxes[0].box.x() - 0.4) < 1e-9);
+        QVERIFY(qAbs(boxes[0].box.y() - 0.3) < 1e-9);
+        QVERIFY(boxes[0].hasPoint);
+        QVERIFY(qAbs(boxes[0].point.x() - 0.55) < 1e-9);
+        QVERIFY(qAbs(boxes[0].point.y() - 0.45) < 1e-9);
+        QCOMPARE(boxes[1].label, 1);
+        QVERIFY(!boxes[1].hasPoint);
+    }
+    void parsePose_skipsMalformedAndEmptyLines()
+    {
+        auto boxes = label_img::parsePoseLabels(
+            "\n0 0.5 0.5 0.2\nfoo bar\n0 0.5 0.5 0.2 0.2 0.5 0.5 1\n");
+        QCOMPARE(boxes.size(), 1);
+        QVERIFY(boxes[0].hasPoint);
+    }
+    void parsePose_roundTrip()
+    {
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.123456, 0.2, 0.3, 0.25);
+        box.hasPoint = true;
+        box.point = QPointF(0.2, 0.3);
+        auto parsed = label_img::parsePoseLabels(label_img::formatPoseLabels({box}));
+        QCOMPARE(parsed.size(), 1);
+        QVERIFY(qAbs(parsed[0].box.x() - box.box.x()) < 1e-6);
+        QVERIFY(qAbs(parsed[0].point.x() - 0.2) < 1e-6);
+    }
+
+    // ── pose keypoint: loadPoseData ─────────────────────────────
+    void loadPose_attachesPointToMatchingBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen", "no_lumen"};
+
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.4, 0.3, 0.2, 0.4);
+        widget.m_objBoundingBoxes.append(box);
+
+        QTemporaryFile tmp;
+        QVERIFY(tmp.open());
+        tmp.write("0 0.500000 0.500000 0.200000 0.400000 0.550000 0.450000 2\n");
+        tmp.close();
+
+        QCOMPARE(widget.loadPoseData(tmp.fileName()), true);
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        QVERIFY(widget.m_objBoundingBoxes[0].hasPoint);
+        QVERIFY(!widget.m_objBoundingBoxes[0].poseOnly);
+        QVERIFY(qAbs(widget.m_objBoundingBoxes[0].point.x() - 0.55) < 1e-9);
+    }
+    void loadPose_unmatchedEntryBecomesPoseOnlyBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen", "no_lumen"};
+
+        QTemporaryFile tmp;
+        QVERIFY(tmp.open());
+        tmp.write("1 0.500000 0.500000 1.000000 1.000000 0.700000 0.300000 2\n");
+        tmp.close();
+
+        QCOMPARE(widget.loadPoseData(tmp.fileName()), true);
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        QVERIFY(widget.m_objBoundingBoxes[0].poseOnly);
+        QCOMPARE(widget.m_objBoundingBoxes[0].label, 1);
+    }
+    void loadPose_invalidClassAndInvisibleSkipped()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen"};
+
+        QTemporaryFile tmp;
+        QVERIFY(tmp.open());
+        tmp.write("5 0.5 0.5 1 1 0.7 0.3 2\n0 0.5 0.5 0.2 0.2 0 0 0\n");
+        tmp.close();
+
+        QCOMPARE(widget.loadPoseData(tmp.fileName()), false);
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 0);
+    }
+    void loadPose_missingFileReturnsFalse()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        QCOMPARE(widget.loadPoseData("/nonexistent/path/x_pose.txt"), false);
+    }
+
+    // ── pose keypoint: setPointAt / removePointAt ───────────────
+    void setPoint_insideBoxSetsBoxPoint()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen", "no_lumen"};
+
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.2, 0.2, 0.4, 0.4);
+        widget.m_objBoundingBoxes.append(box);
+
+        widget.setPointAt(QPointF(0.3, 0.35));
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        QVERIFY(widget.m_objBoundingBoxes[0].hasPoint);
+        QCOMPARE(widget.m_objBoundingBoxes[0].point, QPointF(0.3, 0.35));
+    }
+    void setPoint_outsideBoxesCreatesSinglePoseOnlyBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen", "no_lumen"};
+        widget.setFocusObjectLabel(1);
+
+        widget.setPointAt(QPointF(0.8, 0.1));
+        widget.setPointAt(QPointF(0.7, 0.2));   // second click moves the same point
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        const ObjectLabelingBox &b = widget.m_objBoundingBoxes[0];
+        QVERIFY(b.poseOnly);
+        QCOMPARE(b.label, 1);
+        QCOMPARE(b.box, QRectF(0.0, 0.0, 1.0, 1.0));
+        QCOMPARE(b.point, QPointF(0.7, 0.2));
+    }
+    void setPoint_isUndoable()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen"};
+
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.2, 0.2, 0.4, 0.4);
+        widget.m_objBoundingBoxes.append(box);
+
+        widget.setPointAt(QPointF(0.3, 0.3));
+        QVERIFY(widget.undo());
+        QVERIFY(!widget.m_objBoundingBoxes[0].hasPoint);
+    }
+    void removePoint_clearsBoxPointAndPoseOnlyBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen", "no_lumen"};
+
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.2, 0.2, 0.3, 0.3);
+        box.hasPoint = true;
+        box.point = QPointF(0.3, 0.3);
+        widget.m_objBoundingBoxes.append(box);
+
+        QVERIFY(widget.removePointAt(QPointF(0.3, 0.3)));
+        QVERIFY(!widget.m_objBoundingBoxes[0].hasPoint);
+
+        widget.setPointAt(QPointF(0.9, 0.9));      // pose-only box
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 2);
+        QVERIFY(widget.removePointAt(QPointF(0.9, 0.9)));
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        QVERIFY(!widget.removePointAt(QPointF(0.9, 0.9)));
+    }
+    void findBox_ignoresPoseOnlyBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen"};
+        widget.setPointAt(QPointF(0.5, 0.5));
+        QCOMPARE(widget.m_objBoundingBoxes.size(), 1);
+        QCOMPARE(widget.findBoxUnderCursor(QPointF(0.5, 0.5)), -1);
+    }
+    void moveBox_movesPointWithBox()
+    {
+        label_img widget;
+        widget.resize(640, 480);
+        widget.init();
+        widget.m_objList = {"lumen"};
+
+        ObjectLabelingBox box;
+        box.label = 0;
+        box.box = QRectF(0.2, 0.2, 0.2, 0.2);
+        box.hasPoint = true;
+        box.point = QPointF(0.3, 0.3);
+        widget.m_objBoundingBoxes.append(box);
+
+        widget.moveBox(0, 0.1, -0.05);
+        QVERIFY(qAbs(widget.m_objBoundingBoxes[0].point.x() - 0.4) < 1e-9);
+        QVERIFY(qAbs(widget.m_objBoundingBoxes[0].point.y() - 0.25) < 1e-9);
+    }
 };
 
 QTEST_MAIN(TestLabelImg)
